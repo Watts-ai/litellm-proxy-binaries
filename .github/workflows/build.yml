@@ -1,0 +1,113 @@
+name: Build LiteLLM Binaries
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+            artifact_name: litellm-linux-amd64
+            path_separator: ":"
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            artifact_name: litellm-linux-arm64
+            path_separator: ":"
+          - os: macos-15-intel
+            arch: x86_64
+            artifact_name: litellm-macos-amd64
+            path_separator: ":"
+          - os: macos-latest
+            arch: arm64
+            artifact_name: litellm-macos-arm64
+            path_separator: ":"
+          - os: windows-latest
+            arch: x86_64
+            artifact_name: litellm-windows-amd64.exe
+            path_separator: ";"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install uv (Astral)
+        uses: astral-sh/setup-uv@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Dependencies
+        run: uv pip install --system -r requirements.txt
+
+      - name: Build with PyInstaller
+        shell: bash
+        run: |
+          LITELLM_DIR=$(python -c "import litellm, os; print(os.path.dirname(litellm.__file__))")
+          
+          pyinstaller --onefile \
+            --name ${{ matrix.artifact_name }} \
+            --add-data "$LITELLM_DIR${{ matrix.path_separator }}litellm" \
+            --copy-metadata litellm \
+            --copy-metadata fastapi \
+            --copy-metadata uvicorn \
+            --hidden-import "uvicorn.logging" \
+            --hidden-import "uvicorn.loops" \
+            --hidden-import "uvicorn.loops.auto" \
+            --hidden-import "uvicorn.protocols" \
+            --hidden-import "uvicorn.protocols.http" \
+            --hidden-import "uvicorn.protocols.http.auto" \
+            --hidden-import "uvicorn.protocols.websockets" \
+            --hidden-import "uvicorn.protocols.websockets.auto" \
+            --hidden-import "uvicorn.lifespan" \
+            --hidden-import "uvicorn.lifespan.on" \
+            --hidden-import "tiktoken_ext" \
+            --hidden-import "tiktoken_ext.openai_public" \
+            --collect-all litellm \
+            entrypoint.py
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.artifact_name }}
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Get LiteLLM Version
+        id: version
+        run: |
+          VERSION=$(grep -oP 'litellm\[proxy\]==\K[\d.]+' requirements.txt)
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Download All Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
+          make_latest: true
+          files: dist/*
