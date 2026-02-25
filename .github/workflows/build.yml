@@ -94,9 +94,23 @@ jobs:
 
       - name: Get LiteLLM Version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=$(grep -oP 'litellm\[proxy\]==\K[\d.]+' requirements.txt)
-          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          MATCHING=$(gh release list --limit 100 --json tagName --jq '.[].tagName' \
+            | grep -E "^v${VERSION}(-[0-9]+)?$" || true)
+
+          if [ -z "$MATCHING" ]; then
+            TAG="v${VERSION}"
+          elif echo "$MATCHING" | grep -qE "^v${VERSION}-[0-9]+$"; then
+            LAST_N=$(echo "$MATCHING" | grep -oE -- '-[0-9]+$' | tr -d '-' | sort -n | tail -1)
+            TAG="v${VERSION}-$((LAST_N + 1))"
+          else
+            TAG="v${VERSION}-1"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Download All Artifacts
         uses: actions/download-artifact@v4
