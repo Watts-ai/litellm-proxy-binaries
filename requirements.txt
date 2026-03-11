@@ -1,2 +1,2 @@
-litellm[proxy]==1.81.15
+litellm[proxy]==1.82.1
 pyinstaller==6.19.0
